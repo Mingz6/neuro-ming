@@ -61,8 +61,8 @@ Phase 5: PLATFORM
 | STT | Deepgram Nova-3 | Best real-time streaming, ~$0.01/min |
 | STT fallback | Azure Speech / Whisper | Offline option + redundancy |
 | Transport | WebSocket (`/ws/voice`) | Browser-native, no framework dependency |
-| LLM (fast shell) | GPT-5.4-mini / Haiku | Low latency voice loop |
-| LLM (workers) | Claude Opus | Heavy tool execution via CLI (subscription billing) |
+| LLM (fast shell) | GPT-5.4-mini or another small, fast model | Low latency voice loop |
+| LLM (workers) | A larger model in a separate worker process | Heavy tool execution |
 | TTS | Azure OpenAI (nova) | Already working from M2 |
 | Future S2S | OpenAI Realtime API | Skip STT+TTS, ~300ms end-to-end |
 

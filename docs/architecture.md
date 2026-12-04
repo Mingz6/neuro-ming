@@ -36,7 +36,7 @@ Browser  →  FastAPI (web/app.py)  →  LLM wrapper (core/llm.py)  →  Azure O
 **Key decisions (2026-05-21):**
 - **No Pipecat for M3.** Browser audio via WebSocket + raw STT is simpler. Pipecat evaluated for future desktop build.
 - **Tend patterns ported, not framework.** Hub/Worker architecture inspired by Tend, implemented with plain asyncio.
-- **M4 workers** use Claude CLI subprocess (subscription billing, not API tokens).
+- **M4 workers** run as separate subprocesses on a larger model.
 - **Future: OpenAI Realtime API** — replace STT+LLM+TTS with single S2S model (~300ms latency).
 
 ## Current Components (M1-M2)
@@ -60,7 +60,7 @@ Browser  →  FastAPI (web/app.py)  →  LLM wrapper (core/llm.py)  →  Azure O
 | Module | Responsibility |
 |--------|---------------|
 | `core/bus.py` | Minimal asyncio.Queue task bus (enqueue, on_complete, subscribe) |
-| `workers/claude_cli.py` | Claude CLI subprocess worker (subscription billing) |
+| `workers/cli_worker.py` | Subprocess worker that runs a larger model |
 | `core/announcer.py` | Proactive TTS announcer (cooldown, defer-while-active) |
 | `core/tools/` | Tool functions exposed to the LLM (email, calendar, etc.) |
 
@@ -79,5 +79,4 @@ M3-M4 does NOT delete M1-M2 code. Instead:
   - Architectural inspiration for M4 workers (ported patterns, not the Pipecat framework)
   - OpenWakeWordGate concept for future privacy boundary
   - ProactiveAnnouncer for unprompted updates
-  - Claude CLI subprocess billing trick (subscription, not API tokens)
   - 47 source files, 61 test files, 8.5/10 quality score
