@@ -45,7 +45,7 @@ their milestone numbers differ. M5, M6 and M7 match in both files.
 | STT | Deepgram Nova-3 | Fast and accurate, about $0.01 per minute |
 | STT alternatives | Azure Speech, Whisper | Redundancy and an offline option |
 | Transport | WebSocket (`/ws/voice`) | Browser-native, no framework dependency |
-| LLM (fast shell) | GPT-5.4-mini or Haiku | Low latency for the voice loop |
-| LLM (workers) | Claude Opus through the CLI | Heavy tool use on subscription billing |
+| LLM (fast shell) | GPT-5.4-mini or another small, fast model | Low latency for the voice loop |
+| LLM (workers) | A larger model in a separate worker process | Heavy tool use |
 | TTS | Azure OpenAI (nova) | Already working since M2 |
 | Possible later | OpenAI Realtime API | Skips STT and TTS, about 300 ms end to end |

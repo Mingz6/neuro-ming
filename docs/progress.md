@@ -65,7 +65,7 @@ Known gap: `STT_ENABLED` is read by `stt.is_enabled()` but no route calls it, so
 
 > References: a private voice memo summary (not in the repo), [`specs/m3-m4-pipecat-voice.md`](../specs/m3-m4-pipecat-voice.md)
 
-**Architecture:** Fast shell (Haiku, <300ms) stays always-on. Heavy tasks spawn async Claude CLI workers that bill against subscription (not API tokens — key billing trick from Tend). ProactiveAnnouncer delivers results via TTS even while shell is idle.
+**Architecture:** A fast shell on a small model (<300ms) stays always-on. Heavy tasks spawn async CLI workers on a larger model (pattern from Tend). ProactiveAnnouncer delivers results via TTS even while shell is idle.
 
 ```
 User Voice
@@ -74,13 +74,13 @@ User Voice
 STT (Deepgram)          fast, streaming
     │
     ▼
-Fast Shell (Haiku)      low latency conversational shell
+Fast Shell (small)      low latency conversational shell
     │   ├── simple reply → TTS → voice out
     └── do_task() tool call
                 │
            AsyncTaskBus (asyncio.Queue)
                 │
-        Claude CLI worker (Opus, subprocess, subscription billing)
+        CLI worker (larger model, subprocess)
                 │
             result → ProactiveAnnouncer
                 │
@@ -88,12 +88,10 @@ Fast Shell (Haiku)      low latency conversational shell
         + append to LLM context (next turn knows)
 ```
 
-**Key insight from Tend:** Workers never set `ANTHROPIC_API_KEY` in subprocess env — Claude CLI falls back to its own OAuth credentials (`~/.claude/.credentials.json`), billing the user's Claude subscription instead of per-token API. This makes Opus workers nearly free for personal use.
-
 - [ ] `core/bus.py` — minimal `asyncio.Queue` task bus (`enqueue`, `on_complete`, `subscribe`)
-- [ ] `workers/claude_cli.py` — ported from Tend; CLAUDE_CLI_CLEAR_ENV (30+ vars), ClaudeRunSpec, subprocess spawn
+- [ ] `workers/cli_worker.py` — ported from Tend; env clear list (30+ vars), run spec, subprocess spawn
 - [ ] `core/announcer.py` — ported from Tend; cooldown 300s/category, defer-while-active, drain_pending, context append
-- [ ] `core/llm.py` — add `do_task(request: str)` tool, model split: Haiku shell / Opus workers
+- [ ] `core/llm.py` — add `do_task(request: str)` tool, model split: small shell model / larger worker model
 - [ ] Queue+announce UX: immediate ack ("on it"), async TTS announce on completion
 - [ ] Parallel workers: multiple `do_task` calls run concurrently, each posts to bus independently
 - [ ] Worker timeout + error handling (default 120s, spoken fallback on failure)

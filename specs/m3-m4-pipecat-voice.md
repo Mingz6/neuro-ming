@@ -16,7 +16,7 @@ Tend is a production ambient voice assistant built on [Pipecat](https://github.c
 | Hub | `audio/hub.py` — always-running audio agent with STT/TTS/context | `web/app.py` + new voice loop |
 | Brain | `brain.py` — thin `LLMAgent` (no context ownership) | Fast conversational shell |
 | Wake/sleep gates | `audio/gates.py` — OpenWakeWord + sleep phrase | Push-to-talk (M3), "hey neuro" (M5+) |
-| GeneralWorker | `workers/general.py` + Claude CLI subprocess | Claude Opus async worker |
+| GeneralWorker | `workers/general.py` + an agent CLI run as a subprocess | Async worker on a larger model |
 | Shared bus | `pipecat_subagents.AgentBus` | `asyncio.Queue` to start |
 | ProactiveAnnouncer | `announcer.py` — cooldown, defer-while-brain-active, LLM context log | Worker → TTS notify |
 | Skills as markdown | `~/.tend/skills/<name>/SKILL.md` | Neuro-ming skills (M5) |
@@ -35,7 +35,7 @@ Mic → OpenWakeWordGate → STT (Deepgram / Whisper fallback)
     → assistant_aggregator (captures context)
     → Speaker
 
-Brain.LLM tool call → GeneralWorker (Claude CLI subprocess, subscription billing)
+Brain.LLM tool call → GeneralWorker (agent CLI subprocess)
     → worker runs independently (can take minutes)
     → worker.announce() → ProactiveAnnouncer → TTS → Speaker
     → brain._append_to_context() (so next turn knows what was said)
@@ -51,7 +51,7 @@ Tend's value is architectural — the patterns, not the framework. Pipecat's loc
 
 **Plan:**
 - M3: raw WebSocket audio, custom STT wrapper (no Pipecat dep)
-- M4: `asyncio.Queue` as bus, port `claude_cli.py` and `announcer.py` from Tend (no Pipecat dep)
+- M4: `asyncio.Queue` as bus, port the CLI worker and `announcer.py` from Tend (no Pipecat dep)
 - M5+: Evaluate Pipecat for a standalone desktop/Pi build of neuro-ming (separate entrypoint, separate requirements)
 
 ---
@@ -144,18 +144,18 @@ STT_ENABLED=false
 
 ## M4: Two-Tier Brain + Workers + Shared Bus
 
-**Goal:** Fast shell stays conversational. Heavy tasks spawn async Claude CLI workers. ProactiveAnnouncer delivers results to voice.
+**Goal:** Fast shell stays conversational. Heavy tasks spawn async CLI workers on a larger model. ProactiveAnnouncer delivers results to voice.
 
 ### Architecture
 
 ```
-Browser mic → WebSocket → STT → Fast Shell (Haiku, <300ms)
+Browser mic → WebSocket → STT → Fast Shell (small model, <300ms)
     ├── simple reply → TTS → browser speaker
     └── do_task tool call detected
                    │
             AsyncTaskBus (asyncio.Queue)
                    │
-         ClaudeCliWorker (Opus, CLI subprocess, subscription billing)
+         CliWorker (larger model, CLI subprocess)
                    │
             task_done → ProactiveAnnouncer
                    │
@@ -177,19 +177,19 @@ class TaskBus:
     def subscribe(self, callback: Callable[[str, str], Awaitable[None]]) -> None: ...
 ```
 
-### New: `workers/claude_cli.py` (ported from Tend)
+### New: `workers/cli_worker.py` (ported from Tend)
 
-Tend's `workers/claude_cli.py` is the key. Port directly:
-- Scrub `ANTHROPIC_API_KEY` (+ 30 other vars) from subprocess env → bills subscription, not per-token
-- `asyncio.create_subprocess_exec(["claude", "--output-format", "json", ...])` 
-- `ClaudeRunSpec(prompt, system_prompt, model)` — model defaults to Opus for workers
+Tend's CLI worker is the key. Port directly:
+- Clear 30+ variables from the subprocess env (Tend's clear list)
+- `asyncio.create_subprocess_exec([WORKER_CLI, "--output-format", "json", ...])`
+- `RunSpec(prompt, system_prompt, model)` — model defaults to the larger worker model
 - On complete: post result to `TaskBus.on_complete()`
 - On error: post error with spoken fallback ("Sorry, that task failed")
 
 ```python
-# CLAUDE_CLI_CLEAR_ENV list from tend (scrubs 30+ env vars to force subscription billing)
-# ClaudeRunSpec dataclass
-# async def run(spec: ClaudeRunSpec, cwd: Path, timeout: float) -> ClaudeResult
+# CLEAR_ENV list from tend (30+ env vars removed from the subprocess env)
+# RunSpec dataclass
+# async def run(spec: RunSpec, cwd: Path, timeout: float) -> RunResult
 ```
 
 ### New: `core/announcer.py` (ported from Tend)
@@ -224,10 +224,10 @@ async def task_status() -> str:
 Model split:
 ```python
 # Fast shell
-SHELL_MODEL = "claude-haiku-4-5"    # <300ms response
+SHELL_MODEL = "<small fast model>"    # <300ms response
 
-# Workers (in claude_cli.py)
-WORKER_MODEL = "claude-opus-4-5"    # called via CLI, subscription billing
+# Workers (in cli_worker.py)
+WORKER_MODEL = "<larger model>"    # called via CLI
 ```
 
 System prompt addition:
@@ -240,13 +240,13 @@ acknowledgement. I will announce the result when it's ready.
 ### M4 tasks
 
 - [ ] `core/bus.py` — minimal `asyncio.Queue` task bus
-- [ ] `workers/claude_cli.py` — ported from Tend, subscription billing, CLAUDE_CLI_CLEAR_ENV
+- [ ] `workers/cli_worker.py` — ported from Tend, clean subprocess env
 - [ ] `core/announcer.py` — ported from Tend, cooldown + deferral + context append
-- [ ] `core/llm.py` — add `do_task` tool, two-model config (Haiku shell + Opus workers)
+- [ ] `core/llm.py` — add `do_task` tool, two-model config (small shell model + larger worker model)
 - [ ] Wire announcer → TTS playback (even outside of active turns)
 - [ ] Queue + announce UX in browser: show "working..." indicator, clear on announce
 - [ ] Parallel workers: multiple `do_task` calls run concurrently, each posts to bus independently
-- [ ] Worker timeout + retry (from Tend's `ClaudeRunSpec`)
+- [ ] Worker timeout + retry (from Tend's run spec)
 
 ---
 
@@ -286,7 +286,7 @@ Also worth testing: macOS AVSpeech (native, zero cost, `say` command + PyObjC). 
 
 | Tend component | Neuro-ming action |
 |---|---|
-| `workers/claude_cli.py` | **Port directly** — CLAUDE_CLI_CLEAR_ENV list, ClaudeRunSpec, subprocess spawn pattern |
+| CLI worker (`workers/`) | **Port directly** — env clear list, run spec, subprocess spawn pattern |
 | `announcer.py` | **Port directly** — cooldown logic, deferral queue, drain_pending, context append |
 | `services.py` STT factory | **Port logic** — preflight check + fallback pattern |
 | `services.py` TTS factory | **Reference** — use for ElevenLabs spike |
@@ -305,9 +305,9 @@ Also worth testing: macOS AVSpeech (native, zero cost, `say` command + PyObjC). 
 |---|---|---|
 | Deepgram free tier (12,000 min/year) | Low | Enough for dev; watch usage |
 | Browser mic permissions | Medium | Test on Chrome + Safari |
-| Claude CLI subprocess not in PATH | Medium | `which claude` check at startup |
+| Worker CLI not in PATH | Medium | `which` check on the worker CLI at startup |
 | WebSocket audio ordering/chunks | Medium | Use `AudioWorklet`, sequence numbers |
-| Worker timeout (Opus is slow) | Low | Default 120s timeout, configurable |
+| Worker timeout (the larger model is slow) | Low | Default 120s timeout, configurable |
 | ElevenLabs voice quality not worth $20/mo | Low | Azure TTS fallback ready |
 
 ---
@@ -317,7 +317,7 @@ Also worth testing: macOS AVSpeech (native, zero cost, `say` command + PyObjC). 
 - Tend source: the local `tend` checkout
 - Tend brain: `tend/src/tend/brain.py` — LLMAgent pattern, on_task_update
 - Tend announcer: `tend/src/tend/announcer.py` — port this directly
-- Tend claude_cli: `tend/src/tend/workers/claude_cli.py` — port this directly
+- Tend CLI worker: `tend/src/tend/workers/` — port this directly
 - Tend services: `tend/src/tend/services.py` — STT/TTS factory pattern
 - Meetup notes: private, not in this repo
 - Voice memo summary: private, not in this repo
